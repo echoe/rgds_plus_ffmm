@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<gameList>
+  <game>
+    <path>./FFMM.sh</path>
+    <name>FFMM</name>
+    <desc>FFMM is a free two-voice FM gadget.</desc>
+    <releasedate>20261210T000000</releasedate>
+    <developer>echoe</developer>
+    <publisher>echoe</publisher>
+    <genre>Music</genre>
+    <image>./ffmm/screenshot.png</image>
+  </game>
+</gameList>
