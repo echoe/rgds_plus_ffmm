@@ -28,9 +28,8 @@ ports/
     gamecontrollerdb.txt optional, only if your pad has no mapping
 ```
 
-`build_ffmm.sh` produces exactly this as `dist/ffmm-ports.zip`. Unzip it into the ports folder and launch **FFMM** from the ports menu.
-
-Everything the launcher prints goes to `ffmm/log.txt`. If something misbehaves, send that file.
+`build_ffmm.sh` produces this as `dist/ffmm-ports.zip`. Unzip it into the ports folder and launch **FFMM** from the ports menu.
+Logs in `ffmm/log.txt`.
 
 ---
 
@@ -53,7 +52,7 @@ The app draws one surface made of two 1024x768 screens:
 | 7-8 | Voice B mod sequencer |
 | Row 9 | The 16 patterns |
 
-Below that are a one-octave keyboard, octave -/+ and the velocity slider. The right-hand panel has the A/B tab, the knobs (WAVE, RATIO, AMOUNT, FEEDBACK, TONE, DECAY) for the selected voice, BPM, PLAY, RAND and CLEAR. SAVE, LOAD and REC are on the left of the panel.
+Below that are a one-octave keyboard, octave -/+ and the velocity slider. The right-hand panel has the A/B tab, knobs (WAVE, RATIO, AMOUNT, FEEDBACK, TONE, DECAY) for the selected voice, BPM, PLAY, RAND and CLEAR. SAVE, LOAD and REC are on the left of the panel.
 
 ---
 
@@ -132,13 +131,15 @@ Each voice is a Braids-style 2-operator FM voice:
 | Parameter | What it does |
 |---|---|
 | **WAVE** | Morphs both operators from sine through saw to square |
-| **RATIO** | Modulator-to-carrier frequency, 0.5x to 8x, with 1:1 at the centre |
+| **RATIO** | Modulator-to-carrier frequency, 0.5x to 8x, with 1:1 at the centre. The knob shows the ratio itself (`1.37x`, or `3/2` in pure mode) instead of 0-100 |
 | **AMOUNT** | FM index (how hard the modulator pushes the carrier's phase) |
 | **FEEDBACK** | Feeds the previous carrier sample back into the modulator (FBFM) |
 | **TONE** | Low-pass filter |
 | **DECAY** | Envelope length, about 30 ms to 1.8 s |
 
 On each step where a mod row is lit, it adds 0.6 times that step's strength to the matching knob value (RATIO, AMOUNT, FEEDBACK, TONE or DECAY, depending on the lane).
+
+**PURE RATIO.** The PURE RATIO button (left of the knobs, under the mod-lane buttons) is a per-voice switch for whichever voice is shown. When on, RATIO only lands on simple fractions: 1/2, 2/3, 3/4, 4/5, 1, 5/4, 4/3, 3/2, 5/3, 2, 5/2, 3, 4, 5, 6, 7, 8. Dragging the knob clicks between them, and hold-A + D-pad moves one fraction per press (A + L / R moves three). The RATIO mod row also steps through the table, so a modulated ratio stays consonant. Turn it off to get the continuous knob back. The setting is saved with each slot (older saves load with it off).
 
 **FM slider.** The centre is off. Moving toward A makes voice A phase-modulated by voice B. Moving toward B makes voice B modulated by voice A. Both voices stay audible. **FM TONE** low-passes the modulator signal only.
 

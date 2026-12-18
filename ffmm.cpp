@@ -42,6 +42,8 @@
 //     ADD    additive synthesis, 1..24 harmonics with 1/k amplitudes, Nyquist-limited; the MORPH knob is brightness.
 //     SUPER  five detuned band-limited saws (supersaw-ish, per-voice detuned phases); the MORPH knob is detune width.
 //   RATIO sets the modulator/carrier frequency, 0.5x .. 8x with 1:1 at centre.
+//         PURE RATIO (button under the mod-lane buttons, per voice) snaps RATIO to simple fractions
+//         (1/2 2/3 3/4 4/5 1 5/4 4/3 3/2 5/3 2 5/2 3 4 5 6 7 8); off = continuous. The knob shows the ratio itself.
 //   AMOUNT is the FM index (carrier phase depth), FEEDBACK feeds the previous carrier
 //   sample back into the modulator phase (Braids FBFM), TONE is the low-pass, DECAY the envelope.
 //   (The FM slider above is separate: it is the cross-voice FM between voices A and B.)
@@ -101,6 +103,35 @@ static const char* PNAME[NPAR] = {"MORPH", "RATIO", "AMOUNT", "FEEDBACK", "TONE"
 enum WaveMode { W_MORPH = 0, W_8BIT, W_ADD, W_SUPER, NWAVE };
 static const char* WAVENAME[NWAVE] = {"MORPH", "8BIT", "ADD", "SUPER"};
 static int waveMode[2] = {0, 0};          // per voice; snapshotted into the Voice at trigger time
+
+// ---- pure ratios: when ratioPure[v] is on, voice v's RATIO snaps to the nearest entry of this table
+// (log-frequency distance), so FM sidebands stay harmonic. Off = the continuous 0.5x .. 8x knob as before.
+static bool ratioPure[2] = {false, false};
+struct PureRatio { int n, d; };
+static const PureRatio PURE[] = {{1, 2}, {2, 3}, {3, 4}, {4, 5}, {1, 1}, {5, 4}, {4, 3}, {3, 2}, {5, 3},
+                                 {2, 1}, {5, 2}, {3, 1}, {4, 1}, {5, 1}, {6, 1}, {7, 1}, {8, 1}};
+static const int NPURE = (int)(sizeof PURE / sizeof PURE[0]);
+static inline double ratioOfKnob(float p) { return pow(2.0, (p * 48.0 - 12.0) / 12.0); }       // 0.5x .. 8x, 1:1 at centre
+static inline float knobOfRatio(double r) { return (float)((12.0 * log2(r) + 12.0) / 48.0); }
+static int pureNearest(float p) {                  // table index closest to knob position p, in log frequency
+    int best = 0; float bd = 1e9f;
+    for (int i = 0; i < NPURE; i++) {
+        float d = fabsf(knobOfRatio((double)PURE[i].n / PURE[i].d) - p);
+        if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+}
+static inline float pureKnob(int i) { return knobOfRatio((double)PURE[i].n / PURE[i].d); }
+// the knob position the voice actually plays, and its text ("3/2", or "1.37x" when not snapped)
+static inline float ratioEffective(int v, float p) { return ratioPure[v] ? pureKnob(pureNearest(p)) : p; }
+static std::string ratioText(int v, float p) {
+    if (ratioPure[v]) {
+        const PureRatio& r = PURE[pureNearest(p)];
+        return r.d == 1 ? std::to_string(r.n) + "x" : std::to_string(r.n) + "/" + std::to_string(r.d);
+    }
+    char b[16]; snprintf(b, sizeof b, "%.2fx", ratioOfKnob(p));
+    return b;
+}
 
 static inline float clampf(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
 static inline int clampi(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
@@ -163,7 +194,8 @@ static void trigger(int v, int note, float vel, const float* mod) {
     x.decT = 0.03 * pow(60.0, x.pr[5]);                       // DECAY: 30 ms .. 1.8 s (to -60 dB)
     double cut = std::min(150.0 * pow(110.0, x.pr[4]), sr * 0.45);   // TONE
     x.lpa = 1.0 - exp(-2.0 * M_PI * cut / sr);
-    x.ratio = pow(2.0, (x.pr[1] * 48.0 - 12.0) / 12.0);       // RATIO: 0.5x .. 8x, 1:1 at centre
+    x.pr[1] = ratioEffective(v, x.pr[1]);                      // PURE: snap (after the mod row is added, so mods step through pure ratios)
+    x.ratio = ratioOfKnob(x.pr[1]);                           // RATIO: 0.5x .. 8x, 1:1 at centre
     x.ph = 0; x.fmPh = 0; x.fbPrev = 0; x.lp = 0; x.t = 0; x.act = true; // both operators restart together
     x.wmode = waveMode[v];                                    // wave mode is per-note, like the other params
     for (int i = 0; i < 5; i++) x.sp[i] = 0;                  // supersaw stack restarts with the note
@@ -460,14 +492,16 @@ static void arc(int cx, int cy, int r, float a0, float a1, int th, Uint32 c) {
         SDL_RenderFillRect(ren, &q);
     }
 }
-static void knob(int cx, int cy, int r, float v, const std::string& lab, Uint32 c) {
+static void knob(int cx, int cy, int r, float v, const std::string& lab, Uint32 c, const std::string& val = "") {
     const float A0 = 2.356f, SWP = 4.712f;  // 135 deg, 270 deg sweep
     arc(cx, cy, r, A0, A0 + SWP, 6, 0x2a2f3a);
     arc(cx, cy, r, A0, A0 + SWP * v, 6, c);
     float a = A0 + SWP * v;
     setc(0xffffff);
-    SDL_RenderDrawLine(ren, (int)(cx + cosf(a) * (r - 22)), (int)(cy + sinf(a) * (r - 22)),
-                       (int)(cx + cosf(a) * (r - 7)), (int)(cy + sinf(a) * (r - 7)));
+    int p0 = val.empty() ? r - 22 : r - 6;                  // with a readout in the centre the pointer is just a tick on the ring
+    SDL_RenderDrawLine(ren, (int)(cx + cosf(a) * p0), (int)(cy + sinf(a) * p0),
+                       (int)(cx + cosf(a) * (r - 3)), (int)(cy + sinf(a) * (r - 3)));
+    if (!val.empty()) TC(cx, cy - 7, 2, val, 0xffffff);    // e.g. "3/2" or "1.37x" (replaces a 0-100 number)
     TC(cx, cy + r + 8, 2, lab, 0xaab0c0);
 }
 static std::string noteName(int n) {
@@ -503,6 +537,7 @@ static float fmFromX(int x) {                                                // 
     float v = clampf(((x - fmR.x - FM_THUMB / 2) / (float)(fmR.w - FM_THUMB)) * 2.f - 1.f, -1.f, 1.f);
     return fabsf(v) < 0.06f ? 0.f : v;
 }
+static const SDL_Rect pureR{594, 550, 90, 44};                               // PURE RATIO switch for the shown voice
 static const SDL_Rect saveR{594, 600, 90, 44}, loadR{594, 652, 90, 44}, recR{594, 704, 90, 48};
 static SDL_Rect keyW(int i) { return {24 + i * 80, 618, 78, 100}; }
 static SDL_Rect keyB(int i) { return {(i + 1) * 80, 618, 48, 62}; }  // black key after white key i
@@ -520,6 +555,13 @@ static bool padActive = false, quitReq = false;   // padActive: show the control
 static std::string msg;                           // short status line on the top screen
 static Uint32 msgUntil = 0;
 static void flash(const char* m) { msg = m; msgUntil = SDL_GetTicks() + 2000; }
+static void togglePure(int v) {
+    {   Lk l;
+        ratioPure[v] = !ratioPure[v];
+        if (ratioPure[v]) par[v][1] = pureKnob(pureNearest(par[v][1]));   // jump the knob onto the nearest pure ratio
+    }
+    flash(ratioPure[v] ? "PURE RATIO ON" : "PURE RATIO OFF");
+}
 static SDL_AudioSpec wantSpec{}, haveSpec{};
 static Uint32 nextAudioTry = 0;
 static bool ensureAudio() {
@@ -583,7 +625,7 @@ static void setSpeed(int lane, int i) { Lk l; P().speed[lane] = clampi(i, 0, NSP
 // ---- save / load: one binary file with every pattern (notes, mods, length, speed), the knobs and the BPM
 static std::string savePath = "ffmm.sav";
 // new magic is FVS6 (adds the per-voice wave mode after the knobs); V5 / V5-old / V4 / V3 / V2 / V1 are legacy formats
-static const char SAVE_MAGIC[4] = {'F', 'V', 'S', '6'}, SAVE_MAGIC_V5[4] = {'F', 'V', 'S', '5'}, SAVE_MAGIC_V5OLD[4] = {'T', 'V', 'S', '5'}, SAVE_MAGIC_V4[4] = {'T', 'V', 'S', '4'}, SAVE_MAGIC_V3[4] = {'T', 'V', 'S', '3'}, SAVE_MAGIC_V2[4] = {'T', 'V', 'S', '2'}, SAVE_MAGIC_V1[4] = {'T', 'V', 'S', '1'};
+static const char SAVE_MAGIC[4] = {'F', 'V', 'S', '7'}, SAVE_MAGIC_V6[4] = {'F', 'V', 'S', '6'}, SAVE_MAGIC_V5[4] = {'F', 'V', 'S', '5'}, SAVE_MAGIC_V5OLD[4] = {'T', 'V', 'S', '5'}, SAVE_MAGIC_V4[4] = {'T', 'V', 'S', '4'}, SAVE_MAGIC_V3[4] = {'T', 'V', 'S', '3'}, SAVE_MAGIC_V2[4] = {'T', 'V', 'S', '2'}, SAVE_MAGIC_V1[4] = {'T', 'V', 'S', '1'};
 
 static bool saveFile(const std::string& path) {
     std::string tmp = path + ".tmp";
@@ -595,6 +637,7 @@ static bool saveFile(const std::string& path) {
     float b = bpm; W(&b, 4);
     W(par, sizeof par);
     W(waveMode, sizeof waveMode);               // V6: per-voice wave mode, right after the knobs
+    { uint8_t rp[2] = {ratioPure[0], ratioPure[1]}; W(rp, 2); }   // V7: per-voice pure-ratio switch
     int32_t cp = curPat; W(&cp, 4);
     float fmv = fmPos; W(&fmv, 4);
     for (int i = 0; i < NPAT; i++) {
@@ -629,14 +672,16 @@ static bool loadFile(const std::string& path) {
     auto Rd = [&](void* p, size_t n) { if (ok && fread(p, 1, n, f) != n) ok = false; };
     char mg[4] = {0};
     Rd(mg, 4);
-    int ver = memcmp(mg, SAVE_MAGIC, 4) == 0 ? 6 : (memcmp(mg, SAVE_MAGIC_V5, 4) == 0 || memcmp(mg, SAVE_MAGIC_V5OLD, 4) == 0) ? 5 : memcmp(mg, SAVE_MAGIC_V4, 4) == 0 ? 4 : memcmp(mg, SAVE_MAGIC_V3, 4) == 0 ? 3 : memcmp(mg, SAVE_MAGIC_V2, 4) == 0 ? 2 : (memcmp(mg, SAVE_MAGIC_V1, 4) == 0 ? 1 : 0);
+    int ver = memcmp(mg, SAVE_MAGIC, 4) == 0 ? 7 : memcmp(mg, SAVE_MAGIC_V6, 4) == 0 ? 6 : (memcmp(mg, SAVE_MAGIC_V5, 4) == 0 || memcmp(mg, SAVE_MAGIC_V5OLD, 4) == 0) ? 5 : memcmp(mg, SAVE_MAGIC_V4, 4) == 0 ? 4 : memcmp(mg, SAVE_MAGIC_V3, 4) == 0 ? 3 : memcmp(mg, SAVE_MAGIC_V2, 4) == 0 ? 2 : (memcmp(mg, SAVE_MAGIC_V1, 4) == 0 ? 1 : 0);
     if (!ok || !ver) { fclose(f); return false; }
     float b = 120, pr[2][NPAR];
     int32_t cp = 0, wm[2] = {0, 0};
+    uint8_t rp[2] = {0, 0};
     std::vector<Pattern> tmp(NPAT);
     float fmv = 0;
     Rd(&b, 4); Rd(pr, sizeof pr);
     if (ver >= 6) Rd(wm, sizeof wm);            // wave modes only exist from V6 on; older saves default to MORPH
+    if (ver >= 7) Rd(rp, 2);                    // pure-ratio switches only exist from V7 on; older saves default to off
     Rd(&cp, 4);
     if (ver >= 3) Rd(&fmv, 4);
     for (Pattern& p : tmp) {
@@ -692,6 +737,7 @@ static bool loadFile(const std::string& path) {
     Lk l;                                   // the audio thread reads all of this
     for (int i = 0; i < NPAT; i++) pat[i] = tmp[i];
     for (int v = 0; v < 2; v++) waveMode[v] = clampi(wm[v], 0, NWAVE - 1);
+    for (int v = 0; v < 2; v++) ratioPure[v] = rp[v] != 0;
     for (int v = 0; v < 2; v++) {
         float old[NPAR], np[NPAR];
         for (int i = 0; i < NPAR; i++) old[i] = clampf(fin(pr[v][i], 0.5f), 0.f, 1.f);
@@ -929,6 +975,7 @@ static void ptrDown(long long id, float px, float py) {
             if (inside(lenPR(sec), x, y)) { changeLen(lane, +1); return; }
             for (int i = 0; i < NSPD; i++) if (inside(spdR(sec, i), x, y)) { setSpeed(lane, i); return; }
         }
+    if (inside(pureR, x, y)) { togglePure(selV); return; }
     if (inside(saveR, x, y)) { doSave(); return; }
     if (inside(loadR, x, y)) { doLoad(); return; }
     if (inside(recR, x, y)) { toggleRec(); return; }
@@ -966,7 +1013,9 @@ static void ptrMove(long long id, float px, float py) {
     if (g.k == G_KNOB) {
         float v = clampf(g.v0 + (g.y0 - y) / 200.f, 0.f, 1.f);
         Lk l;
+        if (g.a == 1 && ratioPure[g.b]) v = pureKnob(pureNearest(v));      // detents: the knob only rests on pure ratios
         if (g.a < 6) par[g.b][g.a] = v; else bpm = 60.f + 140.f * v;
+        if (g.a == 1) { std::string t = "RATIO " + ratioText(g.b, v); flash(t.c_str()); }
     } else if (g.k == G_STEP) {
         float dy = g.y0 - y;
         if (fabsf(dy) > 6) g.moved = true;
@@ -1001,7 +1050,7 @@ static Uint32 repAt[4];
 // that direction (like a menu), so the pad can reach everything touch can. Which one is focused is kept as
 // an identity (kind + two indices) so it survives the knob page / PTN page swap.
 enum WK { W_CELL, W_PAT, W_LANE, W_TAB, W_PTNTAB, W_KNOB, W_BPM, W_LENM, W_LENP, W_SPD, W_WAVE, W_FM, W_FMTONE,
-          W_SAVE, W_LOAD, W_REC, W_PLAY, W_RAND, W_CLR, W_OCTM, W_OCTP, W_VEL, W_KEY };
+          W_SAVE, W_LOAD, W_REC, W_PLAY, W_RAND, W_CLR, W_OCTM, W_OCTP, W_VEL, W_KEY, W_PURE };
 struct Wid { WK k; int a, b; SDL_Rect nav, draw; };
 static std::vector<Wid> wids;
 static WK fK = W_CELL; static int fA = 0, fB = 0;      // focused widget (cell: a = row, b = col; key: a = semitone)
@@ -1030,6 +1079,7 @@ static void buildWids() {
     { int cx, cy; knobPos(6, cx, cy); add1(W_BPM, 0, 0, SDL_Rect{cx - 44, cy - 44, 88, 104}); }
     add(W_FM, 0, 0, SDL_Rect{fmR.x, fmR.y - 20, fmR.w, fmR.h + 20}, SDL_Rect{fmR.x - 4, fmR.y - 22, fmR.w + 8, fmR.h + 26});
     add(W_FMTONE, 0, 0, SDL_Rect{fmToneR.x, fmToneR.y - 20, fmToneR.w, fmToneR.h + 20}, SDL_Rect{fmToneR.x - 4, fmToneR.y - 22, fmToneR.w + 8, fmToneR.h + 26});
+    add1(W_PURE, 0, 0, pureR);
     add1(W_SAVE, 0, 0, saveR); add1(W_LOAD, 0, 0, loadR); add1(W_REC, 0, 0, recR);
     add1(W_PLAY, 0, 0, playR); add1(W_RAND, 0, 0, randR); add1(W_CLR, 0, 0, clrR);
     add1(W_OCTM, 0, 0, octMR); add1(W_OCTP, 0, 0, octPR);
@@ -1151,8 +1201,14 @@ static void editFocus(int dx, int dy, int rep, bool coarse) {
     }
     case W_KNOB: {
         Lk l; float& p = par[selV][f.a];
+        if (f.a == 1 && ratioPure[selV]) {                   // pure ratios: one table entry per press (3 with L / R)
+            p = pureKnob(clampi(pureNearest(p) + dir * (coarse ? 3 : 1), 0, NPURE - 1));
+            flashf("RATIO %s", ratioText(selV, p).c_str());
+            break;
+        }
         p = clampf(p + (coarse ? 0.1f : 0.02f * m) * dir, 0.f, 1.f);
-        flashf("%s %d", PNAME[f.a], (int)(p * 100.f + 0.5f));
+        if (f.a == 1) flashf("RATIO %s", ratioText(selV, p).c_str());
+        else flashf("%s %d", PNAME[f.a], (int)(p * 100.f + 0.5f));
         break;
     }
     case W_WAVE: waveMode[selV] = clampi(waveMode[selV] + dir, 0, NWAVE - 1); flash(WAVENAME[waveMode[selV]]); break;
@@ -1192,7 +1248,11 @@ static void activate(const Wid& f) {
     case W_LANE: modSel[f.a] = f.b; selV = f.a; break;
     case W_TAB: selV = f.a; ptnPage = false; break;
     case W_PTNTAB: selV = f.a; ptnPage = true; break;
-    case W_KNOB: flashf("%s %d", PNAME[f.a], (int)(par[selV][f.a] * 100.f + 0.5f)); break;
+    case W_KNOB:
+        if (f.a == 1) flashf("RATIO %s", ratioText(selV, par[selV][1]).c_str());
+        else flashf("%s %d", PNAME[f.a], (int)(par[selV][f.a] * 100.f + 0.5f));
+        break;
+    case W_PURE: togglePure(selV); break;
     case W_WAVE: waveMode[selV] = f.a; flash(WAVENAME[f.a]); break;
     case W_BPM: flashf("BPM %d", (int)(bpm + 0.5f)); break;
     case W_FM: { Lk l; fmPos = 0; } flash("FM OFF"); break;
@@ -1439,7 +1499,11 @@ static void drawBottom() {
             R(r.x, r.y, r.w, r.h, on ? sc : 0x232733);
             TC(r.x + r.w / 2, r.y + 8, 2, WAVENAME[m], on ? 0x0a0c10 : 0x9aa0b0);
         }
-        for (int i = 0; i < 6; i++) { int cx, cy; knobPos(i, cx, cy); knob(cx, cy, 36, par[selV][i], PNAME[i], sc); }
+        for (int i = 0; i < 6; i++) {
+            int cx, cy; knobPos(i, cx, cy);
+            if (i == 1) knob(cx, cy, 36, ratioEffective(selV, par[selV][1]), PNAME[1], sc, ratioText(selV, par[selV][1]));
+            else knob(cx, cy, 36, par[selV][i], PNAME[i], sc);
+        }
     }
     { int cx, cy; knobPos(6, cx, cy); knob(cx, cy, 36, (bpm - 60.f) / 140.f, "BPM", 0xcfd4e0); TC(cx, cy - 7, 2, std::to_string((int)(bpm + 0.5f)), 0xffffff); }
     {   // FM slider: bipolar, centre = off
@@ -1462,6 +1526,11 @@ static void drawBottom() {
         R(fmToneR.x, fmToneR.y, fmToneR.w, fmToneR.h, 0x1a1d26);
         R(fmToneR.x, fmToneR.y, (int)(fmToneR.w * fmTone), fmToneR.h, dim(0xcfd4e0, 0.8f));
         O(fmToneR.x, fmToneR.y, fmToneR.w, fmToneR.h, 0x3a4050);
+    }
+    {   bool on = ratioPure[selV];
+        R(pureR.x, pureR.y, pureR.w, pureR.h, on ? (selV ? CB : CA) : 0x232733);
+        TC(pureR.x + pureR.w / 2, pureR.y + 6, 2, "PURE", on ? 0x0a0c10 : 0xcfd4e0);
+        TC(pureR.x + pureR.w / 2, pureR.y + 23, 2, "RATIO", on ? 0x0a0c10 : 0x9aa0b0);
     }
     R(saveR.x, saveR.y, saveR.w, saveR.h, 0x232733); TC(saveR.x + saveR.w / 2, saveR.y + 15, 2, "SAVE", 0xcfd4e0);
     R(loadR.x, loadR.y, loadR.w, loadR.h, 0x232733); TC(loadR.x + loadR.w / 2, loadR.y + 15, 2, "LOAD", 0xcfd4e0);
@@ -1555,7 +1624,9 @@ static void drawTop() {
         }
         for (int j = 0; j < NPAR; j++) {
             int y = y0 + 30 + j * 36;
-            T(770, y, 2, j == 0 ? std::string("MORPH/") + WAVENAME[waveMode[v]] : PNAME[j], 0x9aa0b0);
+            T(770, y, 2, j == 0 ? std::string("MORPH/") + WAVENAME[waveMode[v]]
+                         : j == 1 ? std::string("RATIO ") + ratioText(v, vo[v].pr[1]) + (ratioPure[v] ? " PURE" : "")
+                         : std::string(PNAME[j]), 0x9aa0b0);
             R(770, y + 16, 230, 8, 0x1a1d26);
             R(770, y + 16, (int)(230 * par[v][j]), 8, dim(vc, 0.5f));
             R(770 + (int)(228 * vo[v].pr[j]), y + 13, 4, 14, 0xffffff);  // live value incl. mod
@@ -1590,6 +1661,7 @@ static void drawTop() {
             h1 = "HOLD A + UP DOWN: CHANGE  HOLD TO SPEED UP  A + L R: BIG STEPS"; break;
         case W_LENM: case W_LENP: case W_SPD: case W_OCTM: case W_OCTP: h1 = "A SET  HOLD A + PAD: CHANGE"; break;
         case W_KEY: h1 = "A PLAY NOTE  WRITES TO THE SELECTED STEP"; break;
+        case W_PURE: h1 = "A TOGGLE PURE RATIOS  RATIO KNOB SNAPS TO SIMPLE FRACTIONS"; break;
         default: h1 = "A PRESS"; break;
         }
         T(30, 734, 2, h1, 0xcfd4e0);
