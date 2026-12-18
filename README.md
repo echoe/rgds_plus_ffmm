@@ -1,6 +1,10 @@
 # FFMM
 
+![Picture of app.](./screenshot.png)
+
 A small toy two-voice FM drum synth and step sequencer for handhelds and desktop Linux, inspired by both mutable instruments and Fors Dyad, and made via llm as a small personal 'for fun' project. Provided without any guarantees of ... anything.
+
+The screenshot is the bottom screen/touchscreen, the top screen displays additional information if it's available.
 
 - Two FM voices (A and B), each with its own 16-step note row and its own 16-step modulation row
 - 16 patterns per project, with a different length and speed on each of the four rows, so you get polymeter and polyrhythm
@@ -8,7 +12,7 @@ A small toy two-voice FM drum synth and step sequencer for handhelds and desktop
 - 12 save slots and a one-tap WAV recorder
 - Made for a two-screen device (a display on top, a touchscreen below), but it also runs on a single screen, with or without a touchscreen
 
-It was written for the Anbernic RG DS / RG DS Plus on BananaOS. It also runs on other PortMaster firmwares and on a desktop.
+It was written for the Anbernic RG DS / RG DS Plus on BananaOS. It also runs on other PortMaster firmware [at least Rocknix on the RGDS+, that's all I've tested] and on a desktop if you build it for that [.. I will not be providing desktop builds but it's an option in the build script].
 
 ---
 
